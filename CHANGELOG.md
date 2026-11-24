@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- Read-only (protected) namespaces and contexts via `PROTECTED_NAMESPACES`, `PROTECTED_CONTEXTS` and `READ_ONLY`, enforced by the server.
 - Top navigation with sections (Overview, Monitoring, Workloads, Network, Config & storage, Cluster) and sub-tabs, replacing the left sidebar.
 - **Resources** tab: live RAM / CPU per pod or per app from metrics-server, totals, request / limit, per-pod trend lines and pods without a memory limit.
 - **Health** tab: OOMKilled, CrashLoop, not-ready pods, probe failures and each pod's last restart reason, with a link to its previous log.

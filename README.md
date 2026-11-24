@@ -29,6 +29,7 @@ A lightweight web dashboard for Kubernetes that connects through a kubeconfig. O
 - **Deployment restart** (same as `kubectl rollout restart`) and scale
 - YAML view
 - Deployments managed by **Argo CD** are marked, and you get a warning before scaling one
+- **Read-only namespaces / contexts** (`PROTECTED_NAMESPACES`, `PROTECTED_CONTEXTS`): changes are refused by the server and hidden in the UI
 - RBAC-aware: resources you can't access show a 🔒, and the namespace list falls back to the kubeconfig contexts
 - Three UI languages: Uzbek, Russian and English (switch from the top bar; the choice is remembered)
 - Light and dark theme, works on small screens
@@ -148,6 +149,20 @@ Then point the cluster in the kubeconfig at the tunnel:
 The SOCKS proxy is the easier option: one tunnel covers every cluster behind that bastion, and TLS checks keep working because the real address is used.
 
 Other ssh options work as usual: `-p 2222`, `-i ~/.ssh/key`, `-J jump-host`, or a `Host` alias from `~/.ssh/config`. Password and key passphrase prompts appear in the terminal when you run `./start.sh`. If the connection drops, the tunnel closes (`./start.sh status` shows it); reopen it with `./start.sh tunnel`.
+
+## Read-only namespaces
+
+Protect namespaces or whole contexts (for example production) so nothing can be deleted, restarted or scaled there. Set them in `.env`:
+
+```bash
+PROTECTED_NAMESPACES=kube-system,prod-*   # comma or space separated, '*' matches anything
+PROTECTED_CONTEXTS=prod*                  # every namespace of a matching context
+READ_ONLY=1                               # or protect everything
+```
+
+The server refuses every change in a protected namespace or context with `403`, so it also holds for direct API calls, not only for the buttons. In the UI the delete / restart / scale buttons are replaced by a 🔒 badge, protected namespaces are marked with 🔒 in the namespace list, and a red banner shows while you look at one. Logs, YAML and all monitoring tabs keep working. Restart the server after changing these settings (`./start.sh restart`).
+
+This complements RBAC, it does not replace it: for production, also use a ServiceAccount with only the `view` role.
 
 ## Working with Argo CD
 

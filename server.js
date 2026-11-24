@@ -344,8 +344,40 @@ const route = (fn) => async (req, res) => {
 
 app.post('/api/probe', route(async (req) => probe(String(req.body?.url || ''))));
 
+// ---------- read-only (protected) namespaces and contexts ----------
+// PROTECTED_NAMESPACES / PROTECTED_CONTEXTS: comma or space separated names, '*' matches anything
+// (e.g. "prod-*,kube-system"). READ_ONLY=1 protects everything. Enforced here, not only in the UI.
+const patterns = (v) => String(v || '').split(/[\s,]+/).filter(Boolean);
+const PROTECT = {
+  all: process.env.READ_ONLY === '1',
+  namespaces: patterns(process.env.PROTECTED_NAMESPACES),
+  contexts: patterns(process.env.PROTECTED_CONTEXTS),
+};
+const globRe = (g) => new RegExp('^' + g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+const matchesAny = (name, list) => list.some((g) => globRe(g).test(name));
+let demoState = null;
+const currentContextName = () => (DEMO ? demoState?.currentContext() : kc?.getCurrentContext()) || '';
+function readOnlyReason(ns) {
+  if (PROTECT.all) return 'all';
+  if (matchesAny(currentContextName(), PROTECT.contexts)) return 'context';
+  if (ns && matchesAny(ns, PROTECT.namespaces)) return 'namespace';
+  return null;
+}
+app.get('/api/protection', (req, res) => res.json(PROTECT));
+// every change goes through /api/<ns>/<something> with a non-GET method; refuse it for protected ones
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD') return next();
+  const m = /^\/api\/([^/]+)\/.+/.exec(req.path);
+  if (!m) return next();
+  const ns = decodeURIComponent(m[1]);
+  const why = readOnlyReason(ns);
+  if (!why) return next();
+  console.warn(`  Blocked ${req.method} ${req.path}: read-only ${why}`);
+  res.status(403).json({ error: `Read-only: ${why === 'namespace' ? `namespace "${ns}"` : why === 'context' ? `context "${currentContextName()}"` : 'dashboard'} is protected`, key: 'read_only' });
+});
+
 if (DEMO) {
-  demo(app);
+  demoState = demo(app);
 } else {
   app.get('/api/info', route(async () => {
     const ctx = kc.getContextObject(kc.getCurrentContext());
@@ -515,5 +547,8 @@ app.listen(PORT, HOST, (err) => {
     process.exit(1);
   }
   console.log(`\n  ⚓ Anchor K8s (${APP_ID}):  http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+  if (PROTECT.all || PROTECT.namespaces.length || PROTECT.contexts.length) {
+    console.log(`  Read-only: ${PROTECT.all ? 'everything' : [...PROTECT.namespaces.map((n) => 'ns ' + n), ...PROTECT.contexts.map((c) => 'context ' + c)].join(', ')}`);
+  }
   console.log(DEMO ? '  Mode: DEMO (fake data)\n' : `  Kubeconfig: ${kcPaths.join(', ')}\n  Contexts: ${kc.getContexts().length} (current: ${kc.getCurrentContext()})\n`);
 });

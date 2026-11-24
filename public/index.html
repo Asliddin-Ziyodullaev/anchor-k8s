@@ -150,6 +150,9 @@ select:focus, input:focus { border-color: var(--accent); }
 .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .dot.ok { background: var(--ok); } .dot.err { background: var(--err); }
+.ro-banner { display: flex; align-items: center; gap: 8px; background: var(--err-weak); color: var(--err); padding: 7px 24px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); flex: none; }
+.ro-banner[hidden] { display: none; }
+.pill.ro { background: var(--err-weak); color: var(--err); }
 .demo-banner { background: var(--warn-weak); color: var(--warn); padding: 6px 24px; font-size: 13px; border-bottom: 1px solid var(--border); flex: none; }
 .content { padding: 14px 24px 24px; overflow: auto; flex: 1; min-height: 0; }
 .card { transition: border-color .15s, transform .15s, box-shadow .15s; }
@@ -325,6 +328,7 @@ td .muted, .muted { color: var(--muted); }
     <nav class="sections" id="sections"></nav>
   </header>
   <div class="subbar" id="subtabs" hidden></div>
+  <div class="ro-banner" id="roBanner" hidden></div>
   <div class="demo-banner" id="demoBanner" hidden><span data-i18n="demo.banner"></span> <span class="mono">node server.js /path/to/kubeconfig.yaml</span></div>
   <main class="content" id="content"></main>
   <footer class="foot" id="foot"></footer>
@@ -399,6 +403,12 @@ const I18N = {
     'log.ts': 'Vaqt', 'log.prev': 'Oldingi', 'log.prevTitle': '--previous: oldingi (qulagan) container loglari', 'log.wrap': 'Wrap',
     'log.only': 'Filtr', 'log.onlyTitle': "Faqat mos qatorlarni ko'rsatish", 'log.filter': 'Logdan qidirish…  (Ctrl+F)', 'log.jump': '↓ Oxiriga',
     'log.lines': '{n} qator', 'log.matches': '{n} mos', 'log.noMatch': "Mos qator yo'q", 'log.empty': "(log bo'sh)", 'loading': 'Yuklanmoqda…',
+    "ro.banner": "🔒 Faqat o'qish: {what} himoyalangan. O'chirish, restart va scale o'chirilgan.",
+    "ro.what.namespace": "\"{name}\" namespace",
+    "ro.what.context": "\"{name}\" context",
+    "ro.what.all": "dashboard",
+    "ro.pill": "🔒 faqat o'qish",
+    "err.read_only": "Faqat o'qish: bu namespace yoki context himoyalangan",
     "grp.monitor": "Monitoring",
     "grp.workloads": "Workloadlar",
     "grp.network": "Tarmoq",
@@ -514,6 +524,12 @@ const I18N = {
     'log.ts': 'Время', 'log.prev': 'Предыдущий', 'log.prevTitle': '--previous: логи предыдущего (упавшего) контейнера', 'log.wrap': 'Перенос',
     'log.only': 'Фильтр', 'log.onlyTitle': 'Показывать только совпадения', 'log.filter': 'Поиск в логах…  (Ctrl+F)', 'log.jump': '↓ В конец',
     'log.lines': '{n} строк', 'log.matches': 'совпадений: {n}', 'log.noMatch': 'Нет совпадений', 'log.empty': '(лог пуст)', 'loading': 'Загрузка…',
+    "ro.banner": "🔒 Только чтение: {what} защищён. Удаление, перезапуск и масштабирование отключены.",
+    "ro.what.namespace": "namespace \"{name}\"",
+    "ro.what.context": "context \"{name}\"",
+    "ro.what.all": "дашборд",
+    "ro.pill": "🔒 только чтение",
+    "err.read_only": "Только чтение: этот namespace или context защищён",
     "grp.monitor": "Мониторинг",
     "grp.workloads": "Нагрузки",
     "grp.network": "Сеть",
@@ -629,6 +645,12 @@ const I18N = {
     'log.ts': 'Time', 'log.prev': 'Previous', 'log.prevTitle': '--previous: logs of the previous (crashed) container', 'log.wrap': 'Wrap',
     'log.only': 'Filter', 'log.onlyTitle': 'Show matching lines only', 'log.filter': 'Search logs…  (Ctrl+F)', 'log.jump': '↓ To bottom',
     'log.lines': '{n} lines', 'log.matches': '{n} matches', 'log.noMatch': 'No matching lines', 'log.empty': '(log is empty)', 'loading': 'Loading…',
+    "ro.banner": "🔒 Read-only: {what} is protected. Delete, restart and scale are disabled.",
+    "ro.what.namespace": "namespace \"{name}\"",
+    "ro.what.context": "context \"{name}\"",
+    "ro.what.all": "the dashboard",
+    "ro.pill": "🔒 read-only",
+    "err.read_only": "Read-only: this namespace or context is protected",
     "grp.monitor": "Monitoring",
     "grp.workloads": "Workloads",
     "grp.network": "Network",
@@ -792,6 +814,26 @@ function statusPill(st) {
 const podHealth = (p) => (['Running', 'Succeeded', 'Completed'].includes(p.status) ? 'ok' : ['Pending', 'ContainerCreating', 'Terminating', 'PodInitializing'].includes(p.status) ? 'warn' : 'err');
 const attrs = (o) => `data-ns="${esc(o.namespace)}" data-name="${esc(o.name)}"`;
 
+// ---------- read-only (protected) namespaces / contexts; the server enforces the same rules ----------
+const globRe = (g) => new RegExp('^' + g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+function roReason(ns) {
+  const p = S.protect;
+  if (!p) return null;
+  if (p.all) return 'all';
+  if (p.contexts.some((g) => globRe(g).test(S.info?.currentContext || ''))) return 'context';
+  if (ns && ns !== '_all' && p.namespaces.some((g) => globRe(g).test(ns))) return 'namespace';
+  return null;
+}
+const roPill = () => `<span class="pill ro" title="${esc(t('err.read_only'))}">${t('ro.pill')}</span>`;
+function renderRO() {
+  const why = roReason(S.ns);
+  $('#roBanner').hidden = !why;
+  if (why) {
+    const what = why === 'all' ? t('ro.what.all') : why === 'context' ? t('ro.what.context', { name: S.info?.currentContext }) : t('ro.what.namespace', { name: S.ns });
+    $('#roBanner').textContent = t('ro.banner', { what });
+  }
+}
+
 // ---------- table ----------
 // [key, header (i18n key or literal), formatter, hideUnlessAllNs, tdClass]
 const COLS = {
@@ -806,8 +848,8 @@ const COLS = {
     ['_a', '', (p) => `<div class="actions">
       <button class="btn sm" data-act="logs" ${attrs(p)}>${t('btn.logs')}</button>
       <button class="btn sm" data-act="podyaml" ${attrs(p)}>YAML</button>
-      ${p.owner ? `<button class="btn sm" data-act="restartpod" ${attrs(p)} title="${esc(t('title.restartPod', { o: p.owner }))}">${t('btn.restart')}</button>` : ''}
-      <button class="btn sm danger" data-act="delpod" ${attrs(p)}>${t('btn.delete')}</button></div>`],
+      ${roReason(p.namespace) ? roPill() : `${p.owner ? `<button class="btn sm" data-act="restartpod" ${attrs(p)} title="${esc(t('title.restartPod', { o: p.owner }))}">${t('btn.restart')}</button>` : ''}
+      <button class="btn sm danger" data-act="delpod" ${attrs(p)}>${t('btn.delete')}</button>`}</div>`],
   ],
   deployments: [
     ['name', 'col.name', (d) => `<b>${esc(d.name)}</b>${d.argocd ? ` <span class="pill argo" title="${esc(t('title.argo', { a: d.argocd }))}">Argo</span>` : ''}`], ['namespace', 'Namespace', null, true],
@@ -816,8 +858,8 @@ const COLS = {
     ['images', 'Image', (d) => `<span class="mono muted">${esc(d.images.join(', '))}</span>`],
     ['created', 'col.age', (d) => ago(d.created)],
     ['_a', '', (d) => `<div class="actions">
-      <button class="btn sm" data-act="scale" ${attrs(d)} data-r="${d.replicas}" data-argo="${esc(d.argocd || '')}">${t('btn.scale')}</button>
-      <button class="btn sm" data-act="restart" ${attrs(d)}>${t('btn.restart')}</button>
+      ${roReason(d.namespace) ? roPill() : `<button class="btn sm" data-act="scale" ${attrs(d)} data-r="${d.replicas}" data-argo="${esc(d.argocd || '')}">${t('btn.scale')}</button>
+      <button class="btn sm" data-act="restart" ${attrs(d)}>${t('btn.restart')}</button>`}
       <button class="btn sm" data-act="history" ${attrs(d)}>${t('btn.history')}</button>
       <button class="btn sm" data-act="depyaml" ${attrs(d)}>YAML</button></div>`],
   ],
@@ -1335,6 +1377,7 @@ function render() {
   document.title = `${viewTitle(S.view)} · Anchor K8s`;
   if (S.view === 'health') A.unread = 0; // opening the tab marks alerts as seen
   renderNav();
+  renderRO();
   // don't wipe a field the user is typing in (alert threshold, nginx URL) on an auto-refresh
   const f = document.activeElement;
   if (f && $('#content').contains(f) && f.matches('input, select, textarea')) return;
@@ -1379,6 +1422,7 @@ async function init() {
     $('#content').innerHTML = `<div class="error-box">${esc(t('err.server', { m: e.message }))}</div>`; return;
   }
   const i = S.info;
+  try { S.protect = await api('/protection'); } catch { S.protect = { all: false, namespaces: [], contexts: [] }; }
   $('#demoBanner').hidden = !i.demo;
   $('#ctx').innerHTML = i.contexts.map((c) => `<option ${c.name === i.currentContext ? 'selected' : ''} title="${esc(c.file || '')}">${esc(c.name)}</option>`).join('');
   let nsNames = [], canListNs = true;
@@ -1388,7 +1432,8 @@ async function init() {
   S.nsNames = nsNames;
   const saved = store.get('ns:' + i.currentContext);
   S.ns = saved && ((saved === '_all' && canListNs) || nsNames.includes(saved)) ? saved : i.defaultNamespace;
-  $('#ns').innerHTML = (canListNs ? `<option value="_all"></option>` : '') + nsNames.map((n) => `<option ${n === S.ns ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  $('#ns').innerHTML = (canListNs ? `<option value="_all"></option>` : '') + nsNames.map((n) =>
+    `<option value="${esc(n)}" ${n === S.ns ? 'selected' : ''}>${roReason(n) === 'namespace' ? '🔒 ' : ''}${esc(n)}</option>`).join('');
   $('#ns').value = S.ns;
   renderFoot();
   await load();

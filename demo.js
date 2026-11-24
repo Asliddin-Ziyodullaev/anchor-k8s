@@ -215,4 +215,6 @@ export function demo(app) {
     pods = pods.map((p) => (p.namespace === req.params.ns && p.name.startsWith(req.params.name + '-') ? { ...p, created: t, restarts: 0 } : p));
     res.json({ ok: true });
   });
+  // read by the server's read-only guard
+  return { currentContext: () => currentContext };
 }
